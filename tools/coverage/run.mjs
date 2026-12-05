@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import { createInstrumenter } from 'istanbul-lib-instrument';
@@ -64,7 +63,7 @@ if (out) {
     fs.mkdirSync(rawDir);
     const tests = ['tests/domain.test.ts', 'tests/coverage/entry.node.mjs'];
     for (const test of tests) fs.accessSync(new URL(test, root), fs.constants.R_OK);
-    const run = spawnSync(process.execPath, ['--import', fileURLToPath(import.meta.url), '--test', ...tests],
+    const run = spawnSync(process.execPath, ['--import', import.meta.url, '--test', ...tests],
       { cwd: root, stdio: 'inherit', env: { ...process.env, WILDHEART_COVERAGE_DIR: rawDir } });
     if (run.error) throw run.error;
     if (run.status !== 0) throw new Error('Lanterns of the Wildheart tests failed.');
