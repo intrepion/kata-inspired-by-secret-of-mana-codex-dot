@@ -26,6 +26,8 @@ import {
   damageTraveler,
   passable,
   distance,
+  nearestEnemy,
+  AREAS,
 } from "../src/domain.ts";
 test("a melee strike damages once, cannot reach distant enemies, and requires recovery", () => {
   const g = createGame();
@@ -409,4 +411,122 @@ test("charge stays bounded by weapon tier and a rapid press/release is one norma
   assert.equal(charged.g.melee.charge, 3);
   step(charged.g, { attack: false });
   assert.equal(charged.e.hp, 294);
+});
+
+test("melee and spell selection prefer the nearest of several eligible enemies",()=>{
+ const g=createGame();assert.ok(enterArea(g,1));g.tactic="follow";
+ const p=g.party[0], [a,b]=g.enemies;
+ Object.assign(a,{x:p.x+50,y:p.y});
+ Object.assign(b,{x:p.x+25,y:p.y});
+ assert.equal(nearestEnemy(g,p,60),b);
+ assert.ok(attack(g));
+ assert.equal(a.hp,a.maxHp);
+ assert.ok(b.hp<b.maxHp);
+ const afterMelee=b.hp;
+ assert.ok(cast(g));assert.ok(b.hp<afterMelee);
+});
+
+test("ember damage keeps ticking and can defeat a foe after the spell ends",()=>{
+ const g=createGame();assert.ok(enterArea(g,1));g.tactic="follow";
+ const p=g.party[0],e=g.enemies[0];
+ Object.assign(e,{x:p.x+20,y:p.y,hp:33});
+ assert.ok(cast(g));
+ assert.equal(e.hp,1);
+ assert.equal(e.burn,3);
+ ticks(g,12);
+ assert.equal(e.hp,0);assert.ok(g.rewarded.includes(e.id));
+ const rewards=[...g.rewarded];
+ ticks(g,60);assert.deepEqual(g.rewarded,rewards);
+});
+
+test("tide slows approaching foes while out-of-range companions stay unharmed",()=>{
+ const g=createGame();assert.ok(enterArea(g,1));g.tactic="follow";
+ assert.ok(switchParty(g,1));
+ const p=g.party[1],e=g.enemies[0];
+ Object.assign(e,{x:p.x+100,y:p.y,timer:1.5});
+ assert.ok(cast(g));
+ const x=e.x;ticks(g,10);assert.ok(e.x<x);assert.ok(x-e.x<7);
+ Object.assign(e,{windup:.01,target:{x:800,y:500}});
+ const before=g.party.map(q=>q.hp);ticks(g,1);
+ assert.deepEqual(g.party.map(q=>q.hp),before);
+});
+
+test("checkpoint recovery preserves cleared and rewarded encounters",()=>{
+ const g=createGame();assert.ok(enterArea(g,1));g.checkpoint=1;g.tactic="follow";
+ const p=g.party[0], [normal]=g.enemies;
+ Object.assign(normal,{hp:1,x:p.x+30,y:p.y});
+ assert.ok(attack(g));assert.equal(normal.hp,0);
+ const defeat=()=>{for(let i=0;i<3;i++){g.party[i].invulnerable=0;assert.ok(damageTraveler(g,i,999));}};
+ defeat();
+ assert.equal(interact(g),"none");assert.equal(heal(g),false);assert.equal(enterArea(g,0),false);
+ assert.ok(retry(g));assert.equal(g.enemies[0].hp,0);
+ assert.equal(g.rewarded.filter(id=>id===normal.id).length,1);
+ const freshBoss=g.enemies.find(e=>e.boss)!;
+ const lead=g.party[0];Object.assign(freshBoss,{hp:1,x:lead.x+30,y:lead.y});
+ lead.strike=0;lead.recovery=0;lead.facing={x:1,y:0};
+ assert.ok(attack(g));assert.deepEqual(g.cleared,[1]);
+ defeat();assert.ok(retry(g));assert.deepEqual(g.enemies,[]);
+ delete g.encounters[1];
+ assert.ok(enterArea(g,0,true));delete g.encounters[1];
+ assert.ok(enterArea(g,1));assert.deepEqual(g.enemies,[]);
+ assert.equal(retry(g),false);
+});
+
+test("save validation rejects contradictions in enemy rewards and party mode",()=>{
+ const g=createGame();assert.ok(enterArea(g,1));
+ const invalid=[
+  {...g,tactic:"guard"},
+  {...g,encounters:[]},
+  {...g,encounters:{bogus:[]}},
+  {...g,enemies:g.enemies.map((e,i)=>i===0?{...e,hp:0}:e)},
+  {...g,enemies:g.enemies.map(e=>e.boss?{...e,hp:0}:e)},
+  {...g,party:g.party.map((p,i)=>i===0?{...p,hp:0}:p)},
+ ];
+ for(const candidate of invalid)assert.equal(restore(JSON.stringify(candidate)),undefined);
+});
+
+test("interaction away from a landmark gives the correct regional directions",()=>{
+ const g=createGame();
+ assert.equal(interact(g),"none");assert.equal(g.message,AREAS[0].description);
+ assert.equal(enterArea(g,-1),false);
+ assert.equal(enterArea(g,5),false);
+ assert.ok(enterArea(g,1));assert.equal(interact(g),"none");assert.match(g.message,/waystone/);
+ const p=g.party[0];
+ p.y=63;
+ const before=p.y;step(g,{dy:-1});assert.equal(p.y,before);
+});
+
+test("unreachable pointer destinations stop navigation rather than moving through obstacles",()=>{
+ const g=createGame();assert.ok(enterArea(g,1));g.tactic="follow";
+ const p=g.party[0],before={x:p.x,y:p.y};
+ step(g,{target:{x:360,y:155}});
+ assert.deepEqual({x:p.x,y:p.y},before);
+});
+
+test("a stranded distant companion rejoins while a nearby one waits",()=>{
+ const g=createGame();assert.ok(enterArea(g,1));g.tactic="follow";
+ Object.assign(g.party[0],{x:800,y:63});
+ Object.assign(g.party[1],{x:120,y:288});
+ Object.assign(g.party[2],{x:635,y:156});
+ assert.ok(g.party.every(p=>passable(1,p)));
+ step(g);
+ assert.equal(g.party[1].x,g.party[0].x);
+ assert.equal(g.party[1].y,g.party[0].y);
+ assert.equal(g.party[2].x,635);
+ assert.equal(g.party[2].y,156);
+ assert.ok(g.effects.some(e=>e.kind==="gale"&&e.x===g.party[0].x));
+});
+
+test("overlapping positions resolve melee and reject party switches while defeated",()=>{
+ const g=createGame();assert.ok(enterArea(g,1));
+ const p=g.party[0],e=g.enemies[0];
+ Object.assign(e,{x:p.x,y:p.y});
+ p.facing={x:0,y:0};
+ assert.ok(attack(g));
+ assert.ok(e.hp<e.maxHp);
+ for(let i=0;i<3;i++){
+   g.party[i].invulnerable=0;
+   damageTraveler(g,i,999);
+ }
+ assert.equal(switchParty(g,2),false);
 });
