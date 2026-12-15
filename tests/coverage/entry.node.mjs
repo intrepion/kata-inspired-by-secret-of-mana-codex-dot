@@ -1,39 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {installBrowser} from './browser-fixture.mjs';
 import {AREAS, createGame, enterArea, restore, warningRadius} from '../../src/domain.ts';
 
 test('the real title, pause and reset flows preserve a saved journey unless reset is confirmed',async()=>{
- const n=new Map(), events=new Map(), doc=new Map(), save=new Map();
- let focused;const notes=[];
- const grad={addColorStop(){}};
- const ctx=new Proxy({createLinearGradient(){return grad;},createRadialGradient(){return grad;},measureText(t){return {width:t.length*8};}},{get(o,k){return o[k]??(()=>{});}});
- class Item {
-  constructor(tag='div',id=''){this.tagName=tag.toUpperCase();this.id=id;this.dataset={};this.attrs={};this.style={};this.children=[];this.lookup=new Map();this.classes=new Set();this.classList={toggle:(k,v)=>v?this.classes.add(k):this.classes.delete(k)};}
-  set innerHTML(s){this.html=s;for(const [,tag,id] of s.matchAll(/<(\w+)[^>]*?\bid="([^"]+)"/g))n.set(id,new Item(tag,id));
-   this.children=Array.from(s.matchAll(/<button[^>]*data-(do|party)="([^"]+)"/g),([_,k,v])=>{const el=new Item('button');el.dataset[k]=v;return el;});}
-  querySelector(k){if(k==='button')return this.children[0];if(!this.lookup.has(k))this.lookup.set(k,new Item());return this.lookup.get(k);}
-  querySelectorAll(){return this.children;}
-  setAttribute(k,v){this.attrs[k]=v;}
-  addEventListener(k,v){this['on'+k]=v;}
-  click(){if(!this.disabled)this.onclick?.({detail:0,preventDefault(){}});}
-  getContext(){return ctx;}
-  focus(){focused=this;}
-  getBoundingClientRect(){return {left:0,top:0,width:960,height:576};}
-  setPointerCapture(id){this.pointer=id;}
- }
- const app=new Item(), $=id=>{assert.ok(n.has(id),id);return n.get(id);};
- const buttons=[];
- globalThis.document={querySelector:()=>app,getElementById:id=>n.get(id),querySelectorAll(){if(!buttons.length)for(const [,a] of app.html.matchAll(/data-move="([^"]+)"/g)){const b=new Item('button');b.dataset.move=a;buttons.push(b);}return buttons;},addEventListener:(k,v)=>doc.set(k,v),hidden:false,get activeElement(){return focused;}};
- globalThis.window={matchMedia:()=>({matches:true}),addEventListener:(k,v)=>events.set(k,v)};
- globalThis.localStorage={getItem:k=>save.get(k)??null,setItem:(k,v)=>save.set(k,v)};
- globalThis.AudioContext=class {currentTime=3;destination={};resume(){}suspend(){}createOscillator(){const o={frequency:{},connect(){},start(){notes.push(o.frequency.value);},stop(){}};return o;}createGain(){return {connect(){},gain:{setValueAtTime(){},linearRampToValueAtTime(){},exponentialRampToValueAtTime(){}}};}};
- let frame;globalThis.requestAnimationFrame=fn=>{frame=fn;};
+ const browser=installBrowser(),{$,events,doc,save,buttons,notes,frame}=browser;
  await import('../../src/main.ts');
  const buttonsFor=(name)=>{const b=$('overlay').children.find(x=>x.dataset.do===name);assert.ok(b,name);return b;};
  assert.match($('overlay').html,/forest is calling/);
+ $('commands').click();assert.match($('overlay').html,/forest is calling/);
+ $('help').click();assert.match($('overlay').html,/traveler’s guide/);
+ $('commands').click();assert.match($('overlay').html,/forest is calling/);
  buttonsFor('guide').click();assert.match($('overlay').html,/traveler’s guide/);
  buttonsFor('close').click();assert.match($('overlay').html,/forest is calling/);
- buttonsFor('begin').click();assert.equal($('overlay').hidden,true);assert.equal(focused,$('world'));
+ buttonsFor('begin').click();assert.equal($('overlay').hidden,true);assert.equal(browser.focused,$('world'));
  const current=()=>restore(save.get('wildheart-journey-v1'));
  assert.equal(current().area,0);
  let now=performance.now();frame(now+=125);
@@ -88,16 +68,16 @@ test('the real title, pause and reset flows preserve a saved journey unless rese
  const first=overlay.children[0], last=overlay.children.at(-1);
  first.focus();
  assert.equal(press('Tab',{shiftKey:true}),true);
- assert.equal(focused,last);
+ assert.equal(browser.focused,last);
  assert.equal(press('Tab'),true);
- assert.equal(focused,first);
+ assert.equal(browser.focused,first);
  frame(now+=150);
  buttonsFor('reset').click();
  assert.equal(press('Escape'),true);
  assert.match(overlay.html,/moment by the lantern/);
  assert.equal(press('Escape'),true);
  assert.equal(overlay.hidden,true);
- assert.equal(focused,$('world'));
+ assert.equal(browser.focused,$('world'));
 
  // Pointer release stops a sustained movement; losing focus also clears the input.
  const left=buttons.find(button=>button.dataset.move==='-1,0');
@@ -157,6 +137,36 @@ test('the real title, pause and reset flows preserve a saved journey unless rese
  assert.equal($('party').children[leaderBefore].querySelector('.role').textContent,'LEADER');
  press('1');
  assert.equal($('party').children[0].querySelector('.role').textContent,'LEADER');
+ $('commands').click();
+ $('world').onpointerdown({clientX:400,clientY:400});
+ strike.onpointerdown({currentTarget:strike,pointerId:18});
+ assert.equal(strike.pointer,5,'paused strike does not capture a new pointer');
+ $('interact').click();
+ $('magic').click();
+ press('ArrowRight');
+ events.get('keyup')(event(' '));
+ assert.match(overlay.html,/moment by the lantern/);
+ buttonsFor('tactic').click();buttonsFor('tactic').click();
+ assert.match(overlay.html,/Companions: Engage/);
+ $('commands').click();assert.equal(overlay.hidden,true);
+ strike.onlostpointercapture({pointerId:91});
+ strike.onclick({detail:1});
+ strike.click();
+ assert.match($('party').children[0].querySelector('.role').textContent,/LEADER/);
+ press('Enter',{target:strike});assert.equal(overlay.hidden,true);
+ for(const code of ['ArrowUp','ArrowDown','ArrowRight']){
+   press(code);for(let i=0;i<3;i++)frame(now+=50);events.get('keyup')(event(code));
+ }
+ press('f');press('h');press('e');
+ for(let i=0;i<145;i++)frame(now+=50);
+ assert.match($('narration').textContent,/Face your foe and release Space/);
+ press('Escape');assert.match(overlay.html,/moment by the lantern/);
+ const lead=$('party').children;
+ lead[1].click();assert.equal(lead[0].querySelector('.role').textContent,'LEADER');
+ events.get('blur')();assert.match(overlay.html,/moment by the lantern/);
+ document.hidden=true;doc.get('visibilitychange')();
+ assert.match(overlay.html,/moment by the lantern/);
+ document.hidden=false;
 });
 
 test('canvas shows an active danger warning and hides it when the enemy stops winding up', async()=>{
@@ -187,4 +197,33 @@ test('canvas shows an active danger warning and hides it when the enemy stops wi
  draw(ctx,g,true);
  assert.ok(!calls.some(([k,t])=>k==='fillText'&&t==='!'));
  assert.ok(calls.some(([k,t,x,y])=>k==='fillText'&&t==='12'&&x===433&&y===298));
+});
+
+test('canvas draws highland barriers, fallen travelers and elemental feedback', async()=>{
+ const {draw}=await import('../../src/render.ts');
+ const g=createGame();
+ for(const area of [1,2,3]){assert.ok(enterArea(g,area));if(area<3)g.cleared.push(area);}
+ const calls=[];
+ const gradient={addColorStop(){}};
+ const ctx=new Proxy({createLinearGradient(){return gradient;},createRadialGradient(){return gradient;},measureText(t){return {width:t.length*8};}},{
+  get(o,k){return o[k]??((...args)=>calls.push([k,o.fillStyle,o.strokeStyle,...args]));}
+ });
+ const e=g.enemies[0];e.hp=e.maxHp-10;e.burn=2;e.slow=2;e.flash=.1;
+ const fallen=g.party[0];fallen.hp=0;
+ g.effects.push({kind:'hit',text:'10',life:.5,x:e.x,y:e.y},
+   ...['ember','tide','gale'].map((kind,i)=>({kind,life:.4,x:100+20*i,y:300})));
+ draw(ctx,g);
+ assert.ok(calls.some(([kind,,stroke])=>kind==='stroke'&&stroke==='#ffcc7b99'));
+ assert.ok(calls.some(([kind,fill,,text])=>kind==='fillText'&&text==='✦'&&fill==='#fff0c5'));
+ assert.ok(calls.some(([kind,fill])=>kind==='fillRect'&&fill==='#e0bc82'));
+ assert.ok(calls.some(([kind,,stroke])=>kind==='strokeRect'&&stroke==='#a3eafb'));
+ assert.ok(calls.some(([kind,fill])=>kind==='fill'&&fill==='#ffb16b'));
+ for(const color of ['#ffb27a','#b3eef6','#e7ccff'])assert.ok(calls.some(([kind,,stroke])=>kind==='stroke'&&stroke===color));
+ assert.ok(calls.some(([kind,fill,,text])=>kind==='fillText'&&fill==='#fff4c6'&&text==='10'));
+ e.flash=0;
+ calls.length=0;draw(ctx,g);
+ assert.ok(calls.some(([kind,fill])=>kind==='fill'&&fill==='#d89a7a'),'the unflashing Ember enemy keeps its regional palette');
+ g.cleared.push(3);assert.ok(enterArea(g,4));
+ draw(ctx,g,true);
+ assert.ok(calls.some(([kind])=>kind==='bezierCurveTo'));
 });
